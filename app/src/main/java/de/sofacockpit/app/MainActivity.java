@@ -29,7 +29,6 @@ import de.sofacockpit.app.tv.AppLaunchTest;
 import de.sofacockpit.app.tv.TclAppLauncher;
 import java.util.ArrayList;
 import java.util.List;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -71,14 +70,8 @@ public class MainActivity extends ComponentActivity {
     private final View[] labActivityPanels=new View[3];
     private LinearLayout labStreamChoices, labHdmiChoices, labAudioChoices;
     private final List<TextView> labNightButtons=new ArrayList<>(), labDrcButtons=new ArrayList<>();
-    private final List<View> labHapticKeys=new ArrayList<>();
     private TextView labMode, labProfile;
-    private final RemoteMagnetField remoteMagnet=new RemoteMagnetField();
-    private RemoteHaptics remoteHaptics;
-    private HapticLabDialog hapticLab;
-    private boolean labTracking,labMoved,labMulti;
-    private int labDownZone=-1;
-    private float labDownX,labDownY;
+    private RemoteKeyFeedback remoteKeyFeedback;
     private PopupMenu quickMenu;
     private AlertDialog appLaunchTestDialog;
     private MainViewModel soundbarModel;
@@ -122,7 +115,7 @@ public class MainActivity extends ComponentActivity {
         tv = new TvRemoteClient(this, this::renderTvState);
         shortcuts = new StreamingShortcuts(this);
         connectionOptions = getSharedPreferences("connection_options", MODE_PRIVATE);
-        remoteHaptics=new RemoteHaptics(this,this::remoteHapticsAllowed);
+        remoteKeyFeedback=new RemoteKeyFeedback(this);
         hdmiImages=new HdmiImages(connectionOptions);
         pendingHdmiPort=savedInstanceState==null?0:savedInstanceState.getInt("pending_hdmi_port",0);
         hdmiPicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),this::importHdmiImage);
@@ -192,7 +185,6 @@ public class MainActivity extends ComponentActivity {
 
     /** Rebuild presentation only; keep the Activity, TV client and sound ViewModel. */
     private void buildShell(int categoryToShow, int pageToShow) {
-        endRemoteExploration();
         if (quickMenu != null) quickMenu.dismiss();
         if (shell != null) {
             // Detach first so disposed ComposeViews cannot recreate their compositions in layout.
@@ -206,7 +198,7 @@ public class MainActivity extends ComponentActivity {
         hdmiButtons.clear();
         refreshLayouts.clear();
         volumeControls.clear();
-        labHapticKeys.clear();labNightButtons.clear();labDrcButtons.clear();
+        labNightButtons.clear();labDrcButtons.clear();
         labMode=labProfile=labGameStatus=null;
         labStreamChoices=labHdmiChoices=labAudioChoices=null;labExpanded=-1;
         java.util.Arrays.fill(labActivityRows,null);
@@ -462,7 +454,7 @@ public class MainActivity extends ComponentActivity {
     private void showStartMenu(View anchor) {
         if (quickMenu != null) quickMenu.dismiss();
         PopupMenu popup = new PopupMenu(this, anchor, Gravity.CENTER);
-        String[] items={"Design auswählen","Software-Updates","Verbindungen","Über Sofacockpit Lab","Verbindungen aktualisieren","Streaming-Start testen","Haptische Orientierung","Darstellung der App-Schaltflächen","Icon-Diagnose","Haptik-Labor"};
+        String[] items={"Design auswählen","Software-Updates","Verbindungen","Über Sofacockpit Lab","Verbindungen aktualisieren","Streaming-Start testen","Tastendruck-Haptik","Darstellung der App-Schaltflächen","Icon-Diagnose"};
         for (int i=0;i<items.length;i++) popup.getMenu().add(0,i+1,i,items[i]);
         popup.setOnMenuItemClickListener(item -> {
             switch(item.getItemId()) {
@@ -477,16 +469,12 @@ public class MainActivity extends ComponentActivity {
                 case 5: connectionRefresh.request(navigation.category()); return true;
                 case 6: showAppLaunchTestDialog(); return true;
                 case 7:
-                    new AlertDialog.Builder(this).setTitle("Haptische Orientierung")
+                    new AlertDialog.Builder(this).setTitle("Tastendruck-Haptik")
                         .setSingleChoiceItems(new String[]{"Ein","Aus"},connectionOptions.getBoolean("lab_haptics",true)?0:1,
-                            (d,i)->{endRemoteExploration();connectionOptions.edit().putBoolean("lab_haptics",i==0).apply();d.dismiss();})
+                            (d,i)->{connectionOptions.edit().putBoolean("lab_haptics",i==0).apply();d.dismiss();})
                         .setNegativeButton("Schließen",null).show();return true;
                 case 8: showAppPresentation(null,null); return true;
                 case 9: showIconDiagnosis(); return true;
-                case 10:
-                    if(hapticLab!=null)hapticLab.close();
-                    hapticLab=new HapticLabDialog(this,BG,SURFACE_ALT,TEXT,MUTED,ACCENT);
-                    hapticLab.show();return true;
                 default: return false;
             }
         });
@@ -651,7 +639,6 @@ public class MainActivity extends ComponentActivity {
 
     private void selectScreen(int category, int page) {
         if (!CockpitNavigation.valid(category, page)) return;
-        endRemoteExploration();
         navigation.select(category, page);
         for (int i = 0; i < categoryViews.length; i++) {
             if (i != category && categoryPagers[i] != null) categoryPagers[i].finishGesture();
@@ -664,7 +651,6 @@ public class MainActivity extends ComponentActivity {
 
     private void onPageChanged(int category, int page) {
         if (navigation.category() != category) return;
-        if(navigation.page()!=page)endRemoteExploration();
         navigation.select(category, page);
         renderNavigation();
         if (category == CockpitNavigation.TV && page == 1) refreshTvAppInventory();
@@ -969,7 +955,11 @@ public class MainActivity extends ComponentActivity {
 
     /** Both screens use the same live model and TV-relative commands (CEC forwarding). */
     private void addVolumeControl(LinearLayout parent) {
-        VolumeControl control = new VolumeControl();
+        addVolumeControl(parent,false);
+    }
+
+    private void addVolumeControl(LinearLayout parent,boolean remoteFeedback) {
+        VolumeControl control = new VolumeControl(remoteFeedback);
         volumeControls.add(control);
         parent.addView(control.row, new LinearLayout.LayoutParams(-1, -2));
     }
@@ -979,9 +969,9 @@ public class MainActivity extends ComponentActivity {
         final TextView unknown, ambiguous;
         final VolumeReading tvReading, soundReading;
 
-        VolumeControl() {
+        VolumeControl(boolean remoteFeedback) {
             row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView quieter = tvButton("−", KeyEvent.KEYCODE_VOLUME_DOWN);
+            TextView quieter = tvButton("−", KeyEvent.KEYCODE_VOLUME_DOWN,remoteFeedback);
             quieter.setContentDescription("Leiser über den Fernseher");
             quieter.setTextSize(20 * theme.theme.fontScale);
             row.addView(quieter, new LinearLayout.LayoutParams(dp(54), dp(52)));
@@ -1000,7 +990,7 @@ public class MainActivity extends ComponentActivity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             lp.leftMargin = lp.rightMargin = dp(8);
             row.addView(readings, lp);
-            TextView louder = tvButton("+", KeyEvent.KEYCODE_VOLUME_UP);
+            TextView louder = tvButton("+", KeyEvent.KEYCODE_VOLUME_UP,remoteFeedback);
             louder.setContentDescription("Lauter über den Fernseher");
             louder.setTextSize(20 * theme.theme.fontScale);
             row.addView(louder, new LinearLayout.LayoutParams(dp(54), dp(52)));
@@ -1464,9 +1454,13 @@ public class MainActivity extends ComponentActivity {
     private View remotePage() {
         LinearLayout body = fullPage();
         tvRemoteStatus = compactStatus(body, "Fernbedienung");
+        tvRemoteStatus.setOnClickListener(v->{confirmRemoteKey(v);tvDialog.open();});
         int[] directionKeys = {KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_CENTER};
-        remoteDial = new ThemedDial(this, theme, id -> tv.sendKey(directionKeys[id]));
+        remoteDial = new ThemedDial(this, theme, id -> {
+            confirmRemoteKey(remoteDial);
+            tv.sendKey(directionKeys[id]);
+        });
         // Natural square size, anchored below the header instead of centered in a weighted spacer.
         // Keep the entire dial on narrow/short screens and allow vertical scrolling when needed.
         LinearLayout.LayoutParams dialLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1483,24 +1477,23 @@ public class MainActivity extends ComponentActivity {
         TextView title = label("LAUTSTÄRKE", 12, MUTED);
         title.setTypeface(ThemeArt.typeface(theme.theme, Typeface.BOLD));
         volume.addView(title, new LinearLayout.LayoutParams(-1, -2));
-        addVolumeControl(volume);
+        addVolumeControl(volume,true);
         LinearLayout.LayoutParams volumeLp = new LinearLayout.LayoutParams(-1, -2);
         volumeLp.topMargin = dp(8);
         body.addView(volume, volumeLp);
         return scrollPage(body);
     }
 
-    private void addLabToneRow(LinearLayout body,boolean explore){
+    private void addLabToneRow(LinearLayout body,boolean remoteFeedback){
         LinearLayout row=new LinearLayout(this);
         TextView drc=actionButton("DRC · –","");
         TextView night=actionButton("Night Time · –","");
-        drc.setOnClickListener(v->labToggleTone(false));
-        night.setOnClickListener(v->labToggleTone(true));
+        drc.setOnClickListener(v->{if(remoteFeedback)confirmRemoteKey(v);labToggleTone(false);});
+        night.setOnClickListener(v->{if(remoteFeedback)confirmRemoteKey(v);labToggleTone(true);});
         labDrcButtons.add(drc);labNightButtons.add(night);
         row.addView(drc,new LinearLayout.LayoutParams(0,dp(48),1));
         LinearLayout.LayoutParams n=new LinearLayout.LayoutParams(0,dp(48),1);n.leftMargin=dp(6);
         row.addView(night,n);
-        if(explore){labHapticKeys.add(drc);labHapticKeys.add(night);}
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(6);
         body.addView(row,lp);
     }
@@ -1584,14 +1577,13 @@ public class MainActivity extends ComponentActivity {
     private void addTvKeyRow(LinearLayout parent, String[] labels, int[] keys, int height) {
         LinearLayout row = new LinearLayout(this);
         for (int i=0;i<labels.length;i++) {
-            TextView button = tvButton(labels[i], keys[i]);
+            TextView button = tvButton(labels[i], keys[i],true);
             if (keys[i] == KeyEvent.KEYCODE_MEDIA_REWIND) button.setContentDescription("Zurückspulen");
             if (keys[i] == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) button.setContentDescription("Wiedergabe / Pause");
             if (keys[i] == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) button.setContentDescription("Vorspulen");
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,dp(height),1f);
             if(i>0) lp.leftMargin=dp(8);
             row.addView(button,lp);
-            labHapticKeys.add(button);
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(4);
@@ -1870,9 +1862,14 @@ public class MainActivity extends ComponentActivity {
     }
 
     private TextView tvButton(String text, int key) {
+        return tvButton(text,key,false);
+    }
+
+    private TextView tvButton(String text,int key,boolean remoteFeedback) {
         TextView button = actionButton(text, "");
         button.setOnClickListener(v -> {
-            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            if(remoteFeedback)confirmRemoteKey(v);
+            else v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             tv.sendKey(key);
         });
         tvKeys.add(button);
@@ -1964,119 +1961,17 @@ public class MainActivity extends ComponentActivity {
         if (tvDialog != null) tvDialog.render(state);
     }
 
-    private boolean labExploreEnabled(){
-        android.view.accessibility.AccessibilityManager manager=getSystemService(android.view.accessibility.AccessibilityManager.class);
-        return connectionOptions!=null&&connectionOptions.getBoolean("lab_haptics",true)
-            &&navigation.category()==CockpitNavigation.TV&&navigation.page()==0
-            &&remoteDial!=null&&remoteDial.isShown()&&(manager==null||!manager.isTouchExplorationEnabled());
-    }
-
-    private boolean labContains(View view,float x,float y,int[] xy){
-        if(view==null||!view.isShown())return false;
-        view.getLocationOnScreen(xy);
-        android.graphics.Rect visible=new android.graphics.Rect();
-        return view.getLocalVisibleRect(visible)&&visible.contains((int)(x-xy[0]),(int)(y-xy[1]));
-    }
-
-    private int labZone(float x,float y){
-        int[] xy=new int[2];
-        if(labContains(remoteDial,x,y,xy)){
-            int region=remoteDial.regionAt(x-xy[0],y-xy[1]);
-            if(region>=0)return region;
+    /** Only actual click handlers on the remote page call this, never touch moves. */
+    private void confirmRemoteKey(View source){
+        if(remoteKeyFeedback!=null&&source!=null&&source.isEnabled()&&source.isShown()&&
+            navigation.category()==CockpitNavigation.TV&&navigation.page()==0&&
+            connectionOptions.getBoolean("lab_haptics",true)){
+            remoteKeyFeedback.confirm(source);
         }
-        for(int i=0;i<labHapticKeys.size();i++)
-            if(labContains(labHapticKeys.get(i),x,y,xy))return LabHapticTracker.FIRST_BUTTON+i;
-        return LabHapticTracker.NONE;
-    }
-
-    private boolean remoteHapticsAllowed(){
-        try{
-            return labTracking&&!labMulti&&hasWindowFocus()&&labExploreEnabled()&&
-                android.provider.Settings.System.getInt(getContentResolver(),
-                    android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED,1)!=0;
-        }catch(RuntimeException|LinkageError e){return false;}
-    }
-    private void stopRemoteSignal(){
-        remoteMagnet.reset();
-        if(remoteHaptics!=null)remoteHaptics.stop();
-    }
-    private void endRemoteExploration(){labTracking=false;stopRemoteSignal();}
-
-    private void updateRemoteMagnet(float x,float y){
-        if(remoteHaptics==null)return;
-        try{
-            if(!remoteHaptics.canUpdate())return;
-            // Work only in the TV remote's scroll viewport, not on the tabs
-            // or a partly hidden control. Actual hit testing is untouched.
-            android.view.ViewParent parent=remoteDial.getParent();
-            android.view.ViewParent viewport=parent==null?null:parent.getParent();
-            int[] xy=new int[2];
-            if(!(viewport instanceof View)||!labContains((View)viewport,x,y,xy)){
-                remoteMagnet.reset();
-                remoteHaptics.update(new RemoteMagnetField.Reading(0,false,RemoteMagnetField.NONE));
-                return;
-            }
-            List<RemoteMagnetField.Target> targets=new ArrayList<>(5+labHapticKeys.size());
-            android.graphics.Rect visible=new android.graphics.Rect();
-            if(remoteDial.isEnabled()&&remoteDial.isShown()&&remoteDial.getLocalVisibleRect(visible)){
-                remoteDial.getLocationOnScreen(xy);
-                float side=Math.min(remoteDial.getWidth(),remoteDial.getHeight());
-                float cx=xy[0]+remoteDial.getWidth()*.5f,cy=xy[1]+remoteDial.getHeight()*.5f;
-                for(RemoteMagnetField.Target target:RemoteMagnetField.dial(cx,cy,side*.5f,theme.theme.centerRatio,dp(28))){
-                    if(target.visibleWithin(xy[0]+visible.left,xy[1]+visible.top,
-                        xy[0]+visible.right,xy[1]+visible.bottom))targets.add(target);
-                }
-            }
-            for(int i=0;i<labHapticKeys.size();i++){
-                View key=labHapticKeys.get(i);
-                if(!key.isEnabled()||!key.isShown()||!key.getLocalVisibleRect(visible))continue;
-                key.getLocationOnScreen(xy);
-                RemoteMagnetField.Target target=RemoteMagnetField.Target.rectangle(
-                    LabHapticTracker.FIRST_BUTTON+i,xy[0],xy[1],xy[0]+key.getWidth(),xy[1]+key.getHeight(),dp(8),dp(28));
-                if(target.visibleWithin(xy[0]+visible.left,xy[1]+visible.top,
-                    xy[0]+visible.right,xy[1]+visible.bottom))targets.add(target);
-            }
-            remoteHaptics.update(remoteMagnet.sample(x,y,targets,dp(4)));
-        }catch(RuntimeException|LinkageError e){
-            // Haptics is optional and must never intercept ordinary controls.
-            stopRemoteSignal();
-        }
-    }
-
-    @Override public boolean dispatchTouchEvent(MotionEvent e){
-        int action=e.getActionMasked();
-        float x=e.getRawX(),y=e.getRawY();
-        if(action==MotionEvent.ACTION_DOWN){
-            stopRemoteSignal();
-            labTracking=labExploreEnabled();labMoved=false;labMulti=false;
-            if(labTracking){
-                labDownX=x;labDownY=y;labDownZone=labZone(x,y);
-                if(remoteHaptics!=null)remoteHaptics.begin();
-            }
-        }else if(labTracking){
-            if(!labExploreEnabled()){endRemoteExploration();}
-            else if(action==MotionEvent.ACTION_POINTER_DOWN){labMulti=true;stopRemoteSignal();}
-            else if(action==MotionEvent.ACTION_MOVE&&!labMulti){
-                if(Math.hypot(x-labDownX,y-labDownY)>android.view.ViewConfiguration.get(this).getScaledTouchSlop())
-                    labMoved=true;
-                if(labMoved)updateRemoteMagnet(x,y);
-            }
-            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
-                boolean cancel=action==MotionEvent.ACTION_UP&&labDownZone>=0&&(labMoved||labMulti);
-                endRemoteExploration();
-                if(cancel){
-                    MotionEvent aborted=MotionEvent.obtain(e);
-                    aborted.setAction(MotionEvent.ACTION_CANCEL);
-                    try{super.dispatchTouchEvent(aborted);return true;}finally{aborted.recycle();}
-                }
-            }
-        }
-        return super.dispatchTouchEvent(e);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if(!hasFocus)endRemoteExploration();
         if (hasFocus && updates != null) updates.onWindowFocus();
         if (hasFocus && soundbarModel != null &&
             getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
@@ -2088,8 +1983,6 @@ public class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
-        endRemoteExploration();
-        if(hapticLab!=null)hapticLab.close();
         wasTvInventoryConnected=false;
         tvAppInventory.stale();
         if (appIcons != null) appIcons.pause();
@@ -2113,9 +2006,7 @@ public class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onDestroy() {
-        endRemoteExploration();
-        if(remoteHaptics!=null){remoteHaptics.close();remoteHaptics=null;}
-        if(hapticLab!=null)hapticLab.close();
+        remoteKeyFeedback=null;
         hdmiWorker.shutdownNow();
         if (appIcons != null) appIcons.close();
         if (voice != null) voice.close();

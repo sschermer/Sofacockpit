@@ -17,6 +17,21 @@ public class CockpitNavigationTest {
         assertFalse(CockpitNavigation.valid(2,3));
         assertFalse(CockpitNavigation.valid(-1,0));
     }
+    @Test public void shortDragsAndCategoryEdgesNeverChangeOrWrap() {
+        for(int category:new int[]{CockpitNavigation.TV,CockpitNavigation.SOUND}){
+            int count=CockpitNavigation.pageCount(category);
+            assertEquals(0,CockpitNavigation.swipeTarget(0,count,200,64));
+            assertEquals(count-1,CockpitNavigation.swipeTarget(count-1,count,-200,64));
+            for(int page=0;page<count;page++){
+                assertEquals(page,CockpitNavigation.swipeTarget(page,count,-63,64));
+                assertEquals(page,CockpitNavigation.swipeTarget(page,count,63,64));
+            }
+        }
+        assertFalse(CockpitNavigation.horizontal(8,0,8));
+        assertFalse(CockpitNavigation.horizontal(50,45,8));
+        assertTrue(CockpitNavigation.horizontal(-120,10,8));
+        assertTrue(CockpitNavigation.vertical(10,-120,8));
+    }
     @Test public void swipesStayInTheirCategoryAndDoNotWrap() {
         assertEquals(1,CockpitNavigation.swipeTarget(0,3,-100,64));
         assertEquals(2,CockpitNavigation.swipeTarget(1,3,-100,64));

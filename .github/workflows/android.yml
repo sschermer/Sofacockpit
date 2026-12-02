@@ -85,12 +85,12 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist/Sofacockpit-Lab.apk > "$RUNNER_TEMP/lab-badging.txt"
-          grep -E "^package: name='de.sofacockpit.lab' versionCode='27' versionName='0.1.26' " "$RUNNER_TEMP/lab-badging.txt"
+          grep -E "^package: name='de.sofacockpit.lab' versionCode='28' versionName='0.1.27' " "$RUNNER_TEMP/lab-badging.txt"
           grep -F "application-label:'Sofacockpit Lab'" "$RUNNER_TEMP/lab-badging.txt"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Sofacockpit-Lab-Android-v0.1.26
+          name: Sofacockpit-Lab-Android-v0.1.27
           path: dist/
           if-no-files-found: error
           retention-days: 90
@@ -105,10 +105,10 @@ jobs:
             echo "Skipping superseded Lab build."
             exit 0
           fi
-          if gh release view sofacockpit-lab-v0.1.26 >/dev/null 2>&1; then
+          if gh release view sofacockpit-lab-v0.1.27 >/dev/null 2>&1; then
             echo "Lab release already exists; never replace a published version."
             exit 0
           fi
-          gh release create sofacockpit-lab-v0.1.26 dist/Sofacockpit-Lab.apk \
-            --target "$GITHUB_SHA" --title "Sofacockpit Lab v0.1.26" \
-            --prerelease --latest=false --notes "Lab v0.1.26: am Pixel 10 bestätigter direkter Haptikkanal in TV-Fernbedienungsseite übernommen. Kontinuierliche Magnetfelder für Steuerkreuz und bisher erfasste Tasten, innere Tastkerne mit einmaliger Rastung, 60 % Maximalsignal; normale Trefferbereiche, Tastenbefehle und Tap-Feedback unverändert. Haptische Orientierung Ein/Aus und Systemhaptik respektiert, keine Haptik bei fehlender Unterstützung oder abgelehntem Format, kein HapticGenerator-Fallback. Begrenzter Stream, Abbruch bei Loslassen, Mehrfinger, Fokus-/Seitenwechsel und Schließen. Integration am Gerät noch zu prüfen; Lab-Versuch erhalten, Haupt-App unverändert."
+          gh release create sofacockpit-lab-v0.1.27 dist/Sofacockpit-Lab.apk \
+            --target "$GITHUB_SHA" --title "Sofacockpit Lab v0.1.27" \
+            --prerelease --latest=false --notes "Lab v0.1.27: deutliche kurze Vibrationsquittung aller Tasten der Steuerkreuzseite (45 ms, 90 % angeforderte Amplitude, System-/App-Schalter respektiert), kein Annäherungsmagnetismus und kein Haptik-Labor mehr. Animierter horizontaler Unterseitenwechsel innerhalb TV und Sound wiederhergestellt, Kategorien per Reiter, vertikale Gesten und Regler geschützt, beim erkannten Wischen kein Tap-Befehl. Unveränderte Lab-Paketkennung, Signatur und Updatefunktion; bestehende Einstellungen erhalten. Gerätetest offen."
