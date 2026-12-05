@@ -83,13 +83,6 @@ jobs:
       - name: Include standalone theme packages
         run: cp app/src/main/assets/themes/*.sofatheme dist/
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Sofacockpit-Android-v1.1.10
-          path: dist/
-          if-no-files-found: error
-          retention-days: 90
-
       - name: Publish installable APK
         env:
           GH_TOKEN: ${{ github.token }}
